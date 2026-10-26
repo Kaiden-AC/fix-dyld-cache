@@ -1,0 +1,7 @@
+__pycache__/
+*.py[cod]
+*.slid
+*.working
+*.fixed
+*.orig
+.DS_Store
