@@ -224,6 +224,12 @@ path.
 This project contains no Apple code. Use it only with caches you own or are
 otherwise authorised to modify.
 
+## AI usage
+
+Parts of this project were written with the assistance of **DeepSeek V4.1
+Flash**. The script has been tested against known-good caches and verified to
+reproduce them correctly.
+
 ## License
 
 Copyright (C) 2026 KaidenAC.
