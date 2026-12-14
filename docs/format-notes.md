@@ -234,7 +234,11 @@ finished output afterwards.
   unchanged.
 - The output is written only after a full-file verification pass; a partial or
   unverified repair is never saved.
-- The input file is read into memory and never modified.
+- The input file is read into memory. A verified repair is written to
+  `--output` if given, otherwise back over the input file in place: the
+  existing file is rewritten through its inode (`r+b` from offset 0), not
+  replaced, so its permissions, ownership, ACLs and other metadata are
+  preserved. With `--report` nothing is written at all.
 
 ## 7. References
 

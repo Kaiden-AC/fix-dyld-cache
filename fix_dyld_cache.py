@@ -100,12 +100,21 @@ Neither step needs a known-good reference file.
 
 Usage
 -----
+  python3 fix_dyld_cache.py --input dyld_shared_cache_arm64.slid
+      # repair in place (the default when --output is omitted)
+
   python3 fix_dyld_cache.py --input dyld_shared_cache_arm64.slid \
                             --output dyld_shared_cache_arm64.fixed
 
   python3 fix_dyld_cache.py --input cache.slid --report          # analyse only
   python3 fix_dyld_cache.py --input cache.slid --slide 0x1000000  # known slide
   python3 fix_dyld_cache.py --input cache.slid --reference good  # cross-check
+
+Without --output the repaired cache is written back over the input file.
+That write goes through the existing file (no create/truncate-by-rename),
+so the inode -- and with it permissions, ownership, ACLs and extended
+attributes -- is preserved.  Use --report to analyse a cache without
+modifying it, or --output to write the repair to a different file.
 """
 
 # Copyright (C) 2026 KaidenAC
@@ -125,6 +134,7 @@ Usage
 
 import argparse
 import hashlib
+import os
 import struct
 import sys
 from collections import Counter
@@ -809,10 +819,46 @@ def damaged_by_image(cache, sig, bad_pages):
 # CLI
 # --------------------------------------------------------------------------
 
+def _is_same_file(path_a, path_b):
+    """True if both paths name the same file (handles links and ``./`` etc.)."""
+    try:
+        return os.path.samefile(path_a, path_b)
+    except OSError:
+        # One of them does not exist (yet); fall back to comparing the
+        # canonicalised paths.
+        return os.path.realpath(path_a) == os.path.realpath(path_b)
+
+
+def _write_output(path, data, in_place):
+    """
+    Write the repaired cache to ``path``.
+
+    When ``in_place`` is set the existing file is rewritten through its
+    current inode: it is opened ``r+b`` (no ``O_CREAT``, no replacement via
+    rename) and overwritten from offset 0.  That leaves the inode untouched,
+    so permissions, ownership, ACLs, extended attributes and hard links are
+    all preserved exactly -- only the contents (and hence the mtime) change.
+    """
+    if in_place:
+        with open(path, "r+b") as f:
+            f.seek(0)
+            f.write(data)
+            f.truncate(len(data))
+            f.flush()
+            os.fsync(f.fileno())
+    else:
+        with open(path, "wb") as f:
+            f.write(data)
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[1])
     ap.add_argument("--input", "-i", required=True, help="damaged cache")
-    ap.add_argument("--output", "-o", help="write repaired cache here")
+    ap.add_argument("--output", "-o",
+                    help="write repaired cache here (default: overwrite "
+                         "the input file in place, preserving its "
+                         "permissions, ownership, ACLs and other metadata; "
+                         "use --report for analyse-only)")
     ap.add_argument("--report", action="store_true",
                     help="analyse only, do not write output")
     ap.add_argument("--slide", type=lambda s: int(s, 0),
@@ -821,6 +867,10 @@ def main(argv=None):
                     help="upper bound for the fallback slide scan")
     ap.add_argument("--reference", help="known-good cache, for cross-checking")
     args = ap.parse_args(argv)
+
+    if not args.report and not args.output:
+        print("no --output given: the repaired cache will be written back "
+              "to the input file in place: %s" % args.input)
 
     data = bytearray(open(args.input, "rb").read())
     print("cache : %s (%d bytes, %.1f MiB)"
@@ -938,10 +988,18 @@ def main(argv=None):
             n = sum(1 for a, b in zip(fixed, ref) if a != b)
             print("  differing bytes: %d" % n)
 
-    if args.output:
-        with open(args.output, "wb") as f:
-            f.write(fixed)
-        print("wrote %s" % args.output)
+    # --report returned above, so reaching here means we should write:
+    # to --output if given, otherwise back over the input file in place.
+    output_path = args.output if args.output else args.input
+    in_place = _is_same_file(args.input, output_path)
+    try:
+        _write_output(output_path, fixed, in_place=in_place)
+    except OSError as exc:
+        raise CacheError("could not write %s: %s" % (output_path, exc))
+    if in_place:
+        print("wrote %s (in place)" % output_path)
+    else:
+        print("wrote %s" % output_path)
     print("OK: all %d pages now match the embedded code signature." % sig.n_code)
     return 0
 

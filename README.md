@@ -68,18 +68,30 @@ tool exits with a clear error instead of guessing.
 
 ## Usage
 
-Analyse a cache without modifying it:
+Repair it in place, recovering the slide automatically (the default):
 
 ```bash
-python3 fix_dyld_cache.py --input dyld_shared_cache_arm64.slid --report
+python3 fix_dyld_cache.py --input dyld_shared_cache_arm64.slid
 ```
 
-Repair it, recovering the slide automatically:
+Without `--output` the repaired cache is written back over the input file.
+The write goes through the existing file rather than replacing it, so its
+permissions, ownership, ACLs, extended attributes and hard links are
+preserved — only the contents change. Nothing is written unless the repair
+has been verified against the code signature first (see below).
+
+Repair it to a separate file instead, leaving the input untouched:
 
 ```bash
 python3 fix_dyld_cache.py \
     --input dyld_shared_cache_arm64.slid \
     --output dyld_shared_cache_arm64.fixed
+```
+
+Analyse a cache without modifying it:
+
+```bash
+python3 fix_dyld_cache.py --input dyld_shared_cache_arm64.slid --report
 ```
 
 If you already know the slide:
@@ -105,14 +117,21 @@ python3 fix_dyld_cache.py \
 | Option | Description |
 | --- | --- |
 | `-i`, `--input` | Cache to read (required). |
-| `-o`, `--output` | Write the repaired cache here. Without it the result is only verified, not saved. |
-| `--report` | Analyse and recover the slide, then stop before repairing. |
+| `-o`, `--output` | Write the repaired cache here. Without it, the repaired cache overwrites the input file in place (preserving its metadata; see below). |
+| `--report` | Analyse and recover the slide, then stop before repairing or writing anything — this overrides the default in-place write. |
 | `--slide` | Use this slide instead of recovering it. It is still validated against the signature. |
 | `--max-slide` | Upper bound for the fallback slide scan. |
 | `--reference` | Compare the repaired output with a known-good cache. |
 
-The input file is never modified. Running the tool on a cache that is already
-intact reports `Nothing to do` and exits successfully.
+By default the input file *is* the output: a verified repair overwrites it
+in place. That overwrite rewrites the file through its existing inode
+instead of creating and renaming a new file over it, so permissions,
+ownership, ACLs, extended attributes and hard links are left exactly as
+they were (the modification time still updates, as the contents changed).
+Pass `--output` to write a separate file and leave the input untouched, or
+`--report` to only analyse. Running the tool on a cache that is already
+intact reports `Nothing to do`, exits successfully, and leaves the file
+untouched either way.
 
 ## How it works
 
@@ -187,7 +206,8 @@ again; the correct layout is confirmed by the hash.
 ### 5. Verification
 
 After repairing, every page in the file is hashed again and compared with the
-signature. The output is only written if all pages match. With `--reference`
+signature. The output — `--output` if given, otherwise the input file itself
+— is only written if all pages match. With `--reference`
 the tool additionally reports whether the result is byte-for-byte identical to
 the supplied good copy.
 
@@ -217,9 +237,14 @@ verification.
 
 ## Safety
 
-Work on a copy, keep the original, and verify the result (`--report` or
-`--reference`) before replacing anything. The tool never writes to the input
-path.
+Note that the default (no `--output`) overwrites the input file in place —
+the tool makes no backup of its own. If you need the damaged original kept,
+either work on a copy or pass `--output`. Preview what would happen first
+with `--report`, and verify the result with `--reference` before relying on
+it. An in-place overwrite preserves the file's permissions, ownership,
+ACLs and other metadata (see [Usage](#usage)), but it does replace the
+contents; if the input is read-only, the write fails and the file is left
+unchanged.
 
 This project contains no Apple code. Use it only with caches you own or are
 otherwise authorised to modify.
